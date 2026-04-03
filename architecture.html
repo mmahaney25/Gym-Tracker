@@ -1,0 +1,1255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Gym Tracker — Architecture Deep Dive</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;700;800&display=swap');
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  :root {
+    --black: #000000;
+    --white: #f0f0f0;
+    --gray: #888;
+    --accent: #ff3c00;
+    --accent2: #00ff88;
+    --dim: #333;
+    --layer1: #ff3c00;
+    --layer2: #00ff88;
+    --layer3: #3c8cff;
+    --layer4: #ff00aa;
+    --layer5: #ffcc00;
+    --layer6: #aa44ff;
+  }
+
+  body {
+    background: var(--black);
+    color: var(--white);
+    font-family: 'JetBrains Mono', monospace;
+    overflow: hidden;
+    height: 100vh;
+    width: 100vw;
+  }
+
+  /* Progress bar */
+  #progress-bar {
+    position: fixed;
+    top: 0; left: 0;
+    height: 3px;
+    background: var(--accent);
+    z-index: 1000;
+    transition: width 0.4s ease;
+  }
+
+  /* Timer */
+  #timer {
+    position: fixed;
+    top: 12px; right: 20px;
+    font-size: 13px;
+    color: var(--gray);
+    z-index: 1000;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Slide counter */
+  #slide-counter {
+    position: fixed;
+    top: 12px; left: 20px;
+    font-size: 13px;
+    color: var(--gray);
+    z-index: 1000;
+  }
+
+  /* Nav hint */
+  #nav-hint {
+    position: fixed;
+    bottom: 16px;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 11px;
+    color: var(--dim);
+    z-index: 1000;
+    transition: opacity 0.5s;
+  }
+
+  /* Slide container */
+  .slide {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 60px 80px;
+    opacity: 0;
+    transform: translateY(30px);
+    transition: opacity 0.5s ease, transform 0.5s ease;
+    pointer-events: none;
+  }
+  .slide.active {
+    opacity: 1;
+    transform: translateY(0);
+    pointer-events: all;
+  }
+
+  /* Typography */
+  h1 {
+    font-size: 64px;
+    font-weight: 800;
+    letter-spacing: -3px;
+    line-height: 1;
+    text-transform: uppercase;
+  }
+  h2 {
+    font-size: 42px;
+    font-weight: 700;
+    letter-spacing: -2px;
+    line-height: 1.1;
+  }
+  h3 {
+    font-size: 24px;
+    font-weight: 500;
+    letter-spacing: -0.5px;
+  }
+  p, li {
+    font-size: 16px;
+    line-height: 1.7;
+    color: #ccc;
+    font-weight: 300;
+  }
+  .subtitle {
+    color: var(--gray);
+    font-size: 18px;
+    margin-top: 12px;
+    font-weight: 300;
+  }
+  .tag {
+    display: inline-block;
+    padding: 4px 12px;
+    border: 1px solid;
+    font-size: 12px;
+    font-weight: 500;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    margin: 4px;
+  }
+
+  /* Canvas background */
+  #bg-canvas {
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    opacity: 0.15;
+  }
+
+  /* Animated grid background */
+  .grid-bg {
+    position: fixed;
+    inset: 0;
+    z-index: -2;
+    background-image:
+      linear-gradient(rgba(255,255,255,0.03) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255,255,255,0.03) 1px, transparent 1px);
+    background-size: 40px 40px;
+  }
+
+  /* Layer card */
+  .layer-card {
+    border: 1px solid var(--dim);
+    padding: 28px 32px;
+    max-width: 800px;
+    width: 100%;
+    position: relative;
+    overflow: hidden;
+  }
+  .layer-card::before {
+    content: '';
+    position: absolute;
+    top: 0; left: 0;
+    width: 4px;
+    height: 100%;
+  }
+  .layer-card h3 {
+    margin-bottom: 8px;
+  }
+  .layer-card ul {
+    list-style: none;
+    padding-left: 0;
+  }
+  .layer-card li::before {
+    content: '>';
+    margin-right: 10px;
+    color: var(--accent);
+    font-weight: 700;
+  }
+
+  /* Architecture diagram styles */
+  .arch-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    width: 100%;
+    max-width: 700px;
+  }
+  .arch-layer {
+    display: flex;
+    align-items: center;
+    padding: 14px 20px;
+    border: 1px solid var(--dim);
+    cursor: pointer;
+    transition: all 0.3s ease;
+    position: relative;
+    overflow: hidden;
+  }
+  .arch-layer:hover {
+    border-color: var(--white);
+    transform: translateX(8px);
+  }
+  .arch-layer .num {
+    font-size: 32px;
+    font-weight: 800;
+    margin-right: 20px;
+    opacity: 0.3;
+    min-width: 50px;
+  }
+  .arch-layer .name {
+    font-size: 16px;
+    font-weight: 500;
+  }
+  .arch-layer .tech {
+    margin-left: auto;
+    font-size: 12px;
+    color: var(--gray);
+    text-transform: uppercase;
+    letter-spacing: 1px;
+  }
+
+  /* Data flow animation */
+  .flow-container {
+    display: flex;
+    align-items: center;
+    gap: 0;
+    flex-wrap: wrap;
+    justify-content: center;
+    max-width: 900px;
+  }
+  .flow-node {
+    padding: 14px 20px;
+    border: 2px solid;
+    font-size: 13px;
+    font-weight: 500;
+    text-align: center;
+    min-width: 120px;
+    position: relative;
+    opacity: 0;
+    animation: flowIn 0.5s ease forwards;
+  }
+  .flow-arrow {
+    font-size: 22px;
+    color: var(--gray);
+    padding: 0 6px;
+    opacity: 0;
+    animation: flowIn 0.5s ease forwards;
+  }
+  @keyframes flowIn {
+    to { opacity: 1; }
+  }
+
+  /* Spreadsheet mock */
+  .spreadsheet {
+    border: 1px solid var(--dim);
+    font-size: 14px;
+    width: 100%;
+    max-width: 550px;
+    border-collapse: collapse;
+  }
+  .spreadsheet th {
+    background: #111;
+    padding: 10px 16px;
+    text-align: left;
+    font-weight: 500;
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    color: var(--accent2);
+    border: 1px solid var(--dim);
+  }
+  .spreadsheet td {
+    padding: 10px 16px;
+    border: 1px solid var(--dim);
+    color: var(--white);
+    font-variant-numeric: tabular-nums;
+  }
+  .spreadsheet tr:hover td {
+    background: #0a0a0a;
+  }
+  .cell-editable {
+    background: rgba(0,255,136,0.05);
+    cursor: text;
+    position: relative;
+  }
+  .cell-editable::after {
+    content: '|';
+    animation: blink 1s infinite;
+    color: var(--accent2);
+    margin-left: 2px;
+  }
+  @keyframes blink { 0%,50% { opacity: 1; } 51%,100% { opacity: 0; } }
+
+  /* Chart mock */
+  .chart-container {
+    width: 100%;
+    max-width: 650px;
+    height: 220px;
+    border: 1px solid var(--dim);
+    padding: 24px;
+    position: relative;
+    overflow: hidden;
+  }
+  .chart-bar {
+    position: absolute;
+    bottom: 24px;
+    width: 36px;
+    background: var(--accent);
+    transition: height 1s ease;
+    border-top: 2px solid var(--white);
+  }
+  .chart-label {
+    position: absolute;
+    bottom: 6px;
+    font-size: 10px;
+    color: var(--gray);
+    text-align: center;
+    width: 36px;
+  }
+
+  /* Phone mockup */
+  .phone {
+    width: 280px;
+    height: 560px;
+    border: 2px solid var(--dim);
+    border-radius: 36px;
+    padding: 16px;
+    position: relative;
+    overflow: hidden;
+    background: var(--black);
+    flex-shrink: 0;
+  }
+  .phone-notch {
+    width: 100px;
+    height: 28px;
+    background: var(--black);
+    border: 1px solid var(--dim);
+    border-radius: 0 0 16px 16px;
+    margin: -16px auto 12px;
+  }
+  .phone-content {
+    height: 100%;
+    overflow: hidden;
+    font-size: 11px;
+  }
+
+  /* Connector lines */
+  .connector {
+    width: 60px;
+    height: 2px;
+    background: var(--dim);
+    position: relative;
+    flex-shrink: 0;
+  }
+  .connector::after {
+    content: '';
+    position: absolute;
+    right: -4px;
+    top: -4px;
+    width: 10px;
+    height: 10px;
+    border-right: 2px solid var(--accent);
+    border-top: 2px solid var(--accent);
+    transform: rotate(45deg);
+  }
+
+  /* Pulse animation for active elements */
+  .pulse {
+    animation: pulse 2s ease-in-out infinite;
+  }
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.5; }
+  }
+
+  /* Two column layout */
+  .two-col {
+    display: flex;
+    gap: 60px;
+    align-items: flex-start;
+    max-width: 1000px;
+    width: 100%;
+  }
+  .two-col > div {
+    flex: 1;
+  }
+
+  /* Reveal children */
+  .reveal-children > * {
+    opacity: 0;
+    transform: translateY(15px);
+    transition: opacity 0.4s ease, transform 0.4s ease;
+  }
+  .slide.active .reveal-children > *:nth-child(1) { opacity: 1; transform: translateY(0); transition-delay: 0.1s; }
+  .slide.active .reveal-children > *:nth-child(2) { opacity: 1; transform: translateY(0); transition-delay: 0.25s; }
+  .slide.active .reveal-children > *:nth-child(3) { opacity: 1; transform: translateY(0); transition-delay: 0.4s; }
+  .slide.active .reveal-children > *:nth-child(4) { opacity: 1; transform: translateY(0); transition-delay: 0.55s; }
+  .slide.active .reveal-children > *:nth-child(5) { opacity: 1; transform: translateY(0); transition-delay: 0.7s; }
+  .slide.active .reveal-children > *:nth-child(6) { opacity: 1; transform: translateY(0); transition-delay: 0.85s; }
+  .slide.active .reveal-children > *:nth-child(7) { opacity: 1; transform: translateY(0); transition-delay: 1.0s; }
+  .slide.active .reveal-children > *:nth-child(8) { opacity: 1; transform: translateY(0); transition-delay: 1.15s; }
+
+  /* Particle overlay for title */
+  .particles {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+  }
+  .particle {
+    position: absolute;
+    width: 2px;
+    height: 2px;
+    background: var(--accent);
+    border-radius: 50%;
+    animation: float linear infinite;
+  }
+  @keyframes float {
+    0% { transform: translateY(100vh) translateX(0); opacity: 0; }
+    10% { opacity: 1; }
+    90% { opacity: 1; }
+    100% { transform: translateY(-20px) translateX(30px); opacity: 0; }
+  }
+
+  /* Model diagram boxes */
+  .model-box {
+    border: 2px solid;
+    padding: 16px 20px;
+    min-width: 140px;
+    text-align: center;
+  }
+  .model-box .model-name {
+    font-weight: 700;
+    font-size: 15px;
+    margin-bottom: 6px;
+  }
+  .model-box .model-fields {
+    font-size: 11px;
+    color: var(--gray);
+    text-align: left;
+  }
+  .relationship-line {
+    width: 40px;
+    border-top: 2px dashed var(--dim);
+    position: relative;
+    align-self: center;
+  }
+  .model-grid {
+    display: flex;
+    gap: 16px;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    max-width: 800px;
+  }
+
+  /* Screen mockups */
+  .screen-row {
+    display: flex;
+    gap: 16px;
+    align-items: flex-end;
+  }
+  .mini-screen {
+    border: 1px solid var(--dim);
+    padding: 12px;
+    width: 160px;
+    height: 240px;
+    font-size: 9px;
+    color: var(--gray);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    position: relative;
+  }
+  .mini-screen .screen-title {
+    font-size: 11px;
+    color: var(--white);
+    font-weight: 500;
+    margin-bottom: 4px;
+    border-bottom: 1px solid var(--dim);
+    padding-bottom: 6px;
+  }
+  .nav-arrow {
+    font-size: 28px;
+    color: var(--layer3);
+    align-self: center;
+  }
+
+  /* AI brain animation */
+  .brain-container {
+    width: 200px;
+    height: 200px;
+    position: relative;
+  }
+  .brain-ring {
+    position: absolute;
+    border: 1px solid var(--layer6);
+    border-radius: 50%;
+    animation: spin linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .code-block {
+    background: #0a0a0a;
+    border: 1px solid var(--dim);
+    padding: 20px 24px;
+    font-size: 13px;
+    line-height: 1.8;
+    max-width: 600px;
+    width: 100%;
+    overflow-x: auto;
+    white-space: pre;
+  }
+  .code-block .keyword { color: var(--layer4); }
+  .code-block .type { color: var(--layer3); }
+  .code-block .string { color: var(--accent2); }
+  .code-block .comment { color: #555; }
+  .code-block .prop { color: var(--layer5); }
+
+  /* Interaction diagram */
+  .interaction-grid {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr auto 1fr;
+    gap: 12px;
+    align-items: center;
+    max-width: 900px;
+    width: 100%;
+  }
+  .ig-box {
+    border: 2px solid;
+    padding: 16px;
+    text-align: center;
+  }
+  .ig-box h4 {
+    font-size: 13px;
+    font-weight: 700;
+    margin-bottom: 6px;
+  }
+  .ig-box p {
+    font-size: 11px;
+  }
+  .ig-arrow {
+    text-align: center;
+    color: var(--gray);
+    font-size: 20px;
+  }
+
+  /* Animated accent border */
+  .accent-border {
+    position: relative;
+  }
+  .accent-border::after {
+    content: '';
+    position: absolute;
+    bottom: -4px;
+    left: 0;
+    height: 4px;
+    background: var(--accent);
+    animation: expandWidth 1s ease forwards;
+    width: 0;
+  }
+  .slide.active .accent-border::after {
+    width: 100%;
+  }
+  @keyframes expandWidth { to { width: 100%; } }
+
+  /* Big number stat */
+  .stat-row {
+    display: flex;
+    gap: 48px;
+    justify-content: center;
+  }
+  .stat {
+    text-align: center;
+  }
+  .stat .num {
+    font-size: 56px;
+    font-weight: 800;
+    line-height: 1;
+  }
+  .stat .label {
+    font-size: 12px;
+    color: var(--gray);
+    text-transform: uppercase;
+    letter-spacing: 2px;
+    margin-top: 8px;
+  }
+</style>
+</head>
+<body>
+
+<div class="grid-bg"></div>
+<canvas id="bg-canvas"></canvas>
+
+<div id="progress-bar"></div>
+<div id="timer">10:00</div>
+<div id="slide-counter">01 / 12</div>
+<div id="nav-hint">SPACE or arrow keys to navigate</div>
+
+<!-- SLIDE 0: Title -->
+<div class="slide active" data-duration="45">
+  <div class="particles" id="particles"></div>
+  <div class="reveal-children" style="text-align:center;">
+    <div style="margin-bottom: 20px;">
+      <span class="tag" style="border-color: var(--accent); color: var(--accent);">iOS Native</span>
+      <span class="tag" style="border-color: var(--accent2); color: var(--accent2);">SwiftUI</span>
+      <span class="tag" style="border-color: var(--layer3); color: var(--layer3);">SwiftData</span>
+      <span class="tag" style="border-color: var(--layer5); color: var(--layer5);">Open Source</span>
+    </div>
+    <h1 style="font-size: 72px;">GYM<br><span style="color: var(--accent);">TRACKER</span></h1>
+    <p class="subtitle" style="margin-top: 20px;">Architecture Deep Dive &mdash; How All 6 Layers Work Together</p>
+    <div style="margin-top: 40px; color: var(--dim); font-size: 13px;">
+      A brutalist workout logging app<br>built layer by layer
+    </div>
+  </div>
+</div>
+
+<!-- SLIDE 1: The Stack Overview -->
+<div class="slide" data-duration="60">
+  <div class="reveal-children" style="width:100%; display:flex; flex-direction:column; align-items:center;">
+    <h2 style="margin-bottom: 6px;">The Stack</h2>
+    <p class="subtitle" style="margin-bottom: 30px;">6 layers, each with a single responsibility</p>
+    <div class="arch-stack">
+      <div class="arch-layer" style="border-left: 4px solid var(--layer6);">
+        <span class="num" style="color: var(--layer6);">6</span>
+        <span class="name">AI Engine</span>
+        <span class="tech">Foundation Models / Claude API</span>
+      </div>
+      <div class="arch-layer" style="border-left: 4px solid var(--layer5);">
+        <span class="num" style="color: var(--layer5);">5</span>
+        <span class="name">Reports</span>
+        <span class="tech">Swift Charts</span>
+      </div>
+      <div class="arch-layer" style="border-left: 4px solid var(--layer4);">
+        <span class="num" style="color: var(--layer4);">4</span>
+        <span class="name">Design System</span>
+        <span class="tech">Custom Theme</span>
+      </div>
+      <div class="arch-layer" style="border-left: 4px solid var(--layer3);">
+        <span class="num" style="color: var(--layer3);">3</span>
+        <span class="name">Session Flow</span>
+        <span class="tech">NavigationStack</span>
+      </div>
+      <div class="arch-layer" style="border-left: 4px solid var(--layer2);">
+        <span class="num" style="color: var(--layer2);">2</span>
+        <span class="name">Spreadsheet View</span>
+        <span class="tech">LazyVGrid + @Bindable</span>
+      </div>
+      <div class="arch-layer" style="border-left: 4px solid var(--layer1);">
+        <span class="num" style="color: var(--layer1);">1</span>
+        <span class="name">Data Model</span>
+        <span class="tech">SwiftData</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- SLIDE 2: Layer 1 - Data Model -->
+<div class="slide" data-duration="70">
+  <div class="reveal-children" style="width:100%; display:flex; flex-direction:column; align-items:center; gap: 24px;">
+    <div style="text-align:center;">
+      <span class="tag" style="border-color: var(--layer1); color: var(--layer1);">Layer 1</span>
+      <h2 style="color: var(--layer1); margin-top: 8px;">Data Model</h2>
+      <p class="subtitle">SwiftData @Model classes &mdash; the foundation everything reads from</p>
+    </div>
+    <div class="model-grid">
+      <div class="model-box" style="border-color: var(--layer1);">
+        <div class="model-name" style="color: var(--layer1);">Workout</div>
+        <div class="model-fields">
+          date: Date<br>
+          exercises: [Exercise]<br>
+          notes: String?
+        </div>
+      </div>
+      <div class="relationship-line"></div>
+      <div class="model-box" style="border-color: var(--accent2);">
+        <div class="model-name" style="color: var(--accent2);">Exercise</div>
+        <div class="model-fields">
+          name: String<br>
+          sets: [SetEntry]<br>
+          goal: Goal?
+        </div>
+      </div>
+      <div class="relationship-line"></div>
+      <div class="model-box" style="border-color: var(--layer3);">
+        <div class="model-name" style="color: var(--layer3);">SetEntry</div>
+        <div class="model-fields">
+          order: Int<br>
+          reps: Int?<br>
+          weight: Double?<br>
+          time: TimeInterval?
+        </div>
+      </div>
+    </div>
+    <div class="model-box" style="border-color: var(--layer5); margin-top: -8px;">
+      <div class="model-name" style="color: var(--layer5);">Goal</div>
+      <div class="model-fields">
+        text: String &nbsp;|&nbsp; isAIGenerated: Bool &nbsp;|&nbsp; createdAt: Date
+      </div>
+    </div>
+    <div style="text-align: center; max-width: 600px;">
+      <p>All data lives <strong style="color:var(--white);">on-device</strong>. No backend in Phase 1. SwiftData handles persistence, relationships, and querying. CloudKit sync is a future option with zero code changes.</p>
+    </div>
+  </div>
+</div>
+
+<!-- SLIDE 3: Layer 2 - Spreadsheet View -->
+<div class="slide" data-duration="70">
+  <div class="reveal-children" style="width:100%; display:flex; flex-direction:column; align-items:center; gap: 24px;">
+    <div style="text-align:center;">
+      <span class="tag" style="border-color: var(--layer2); color: var(--layer2);">Layer 2</span>
+      <h2 style="color: var(--layer2); margin-top: 8px;">Spreadsheet View</h2>
+      <p class="subtitle">LazyVGrid + @Bindable &mdash; the core interaction surface</p>
+    </div>
+    <div style="text-align: center; margin-bottom: -8px;">
+      <span style="font-size: 18px; color: var(--white); font-weight: 500;">BENCH PRESS</span>
+    </div>
+    <table class="spreadsheet">
+      <thead>
+        <tr><th>Set</th><th>Reps</th><th>Weight</th><th>Time</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>1</td><td class="cell-editable">10</td><td>135 lbs</td><td style="color:var(--dim)">N/A</td></tr>
+        <tr><td>2</td><td>8</td><td class="cell-editable">145 lbs</td><td style="color:var(--dim)">N/A</td></tr>
+        <tr><td>3</td><td>6</td><td>155 lbs</td><td style="color:var(--dim)">N/A</td></tr>
+      </tbody>
+    </table>
+    <div style="border: 1px solid var(--layer5); padding: 14px 20px; max-width: 550px; width: 100%;">
+      <span style="font-size: 11px; color: var(--layer5); text-transform: uppercase; letter-spacing: 1px;">Goals</span>
+      <p style="margin-top: 6px; color: var(--gray); font-style: italic;">Hit 155 for all 3 sets next session. Focus on slow negatives.</p>
+    </div>
+    <p style="max-width: 550px; text-align: center;">Each cell binds directly to a <strong style="color:var(--white);">SetEntry</strong> property via <strong style="color:var(--layer2);">@Bindable</strong>. Tap a cell to toggle between reps, weight, time, or N/A.</p>
+  </div>
+</div>
+
+<!-- SLIDE 4: Layer 3 - Session Flow -->
+<div class="slide" data-duration="60">
+  <div class="reveal-children" style="width:100%; display:flex; flex-direction:column; align-items:center; gap: 24px;">
+    <div style="text-align:center;">
+      <span class="tag" style="border-color: var(--layer3); color: var(--layer3);">Layer 3</span>
+      <h2 style="color: var(--layer3); margin-top: 8px;">Session Flow</h2>
+      <p class="subtitle">NavigationStack &mdash; minimal screens, maximum focus</p>
+    </div>
+    <div class="screen-row">
+      <div class="mini-screen" style="border-color: var(--layer3);">
+        <div class="screen-title">Workout List</div>
+        <div style="border-bottom:1px solid var(--dim); padding: 6px 0;">Mar 31 - Push Day</div>
+        <div style="border-bottom:1px solid var(--dim); padding: 6px 0;">Mar 29 - Pull Day</div>
+        <div style="border-bottom:1px solid var(--dim); padding: 6px 0;">Mar 27 - Legs</div>
+        <div style="padding: 6px 0; color: var(--accent);">+ New Workout</div>
+      </div>
+      <div class="nav-arrow">&rarr;</div>
+      <div class="mini-screen" style="border-color: var(--layer2);">
+        <div class="screen-title">Active Session</div>
+        <div style="color: var(--white); font-weight:500; margin-bottom:4px;">Bench Press</div>
+        <div style="font-size:8px; border:1px solid var(--dim); padding:4px;">
+          <div>S1: 10 x 135</div>
+          <div>S2: 8 x 145</div>
+          <div>S3: 6 x 155</div>
+        </div>
+        <div style="color: var(--white); font-weight:500; margin-top:8px;">Incline DB</div>
+        <div style="font-size:8px; color:var(--dim);">tap to log...</div>
+      </div>
+      <div class="nav-arrow">&rarr;</div>
+      <div class="mini-screen" style="border-color: var(--accent2);">
+        <div class="screen-title">Exercise Detail</div>
+        <div style="font-size: 8px; border: 1px solid var(--dim); padding: 4px; margin-bottom: 6px;">
+          <div style="color:var(--accent2)">SET | REPS | LBS</div>
+          <div>1 &nbsp;&nbsp;| 10 &nbsp; | 135</div>
+          <div>2 &nbsp;&nbsp;| 8 &nbsp;&nbsp; | 145</div>
+          <div>3 &nbsp;&nbsp;| 6 &nbsp;&nbsp; | 155</div>
+        </div>
+        <div style="border: 1px solid var(--layer5); padding: 4px; font-size: 8px;">
+          <div style="color:var(--layer5);">GOAL</div>
+          <div>155 all sets</div>
+        </div>
+      </div>
+    </div>
+    <p style="max-width: 600px; text-align: center;">Tab-less design. <strong style="color:var(--white)">NavigationStack</strong> pushes deeper. Sheet modals for the exercise picker. Every screen is one tap away.</p>
+  </div>
+</div>
+
+<!-- SLIDE 5: Layer 4 - Design System -->
+<div class="slide" data-duration="55">
+  <div class="reveal-children" style="width:100%; display:flex; flex-direction:column; align-items:center; gap: 24px;">
+    <div style="text-align:center;">
+      <span class="tag" style="border-color: var(--layer4); color: var(--layer4);">Layer 4</span>
+      <h2 style="color: var(--layer4); margin-top: 8px;">Design System</h2>
+      <p class="subtitle">Custom Theme &mdash; brutalist, monospace, zero chrome</p>
+    </div>
+    <div class="two-col" style="max-width: 800px;">
+      <div>
+        <div class="code-block"><span class="keyword">struct</span> <span class="type">GymTheme</span> {
+  <span class="comment">// Colors</span>
+  <span class="keyword">static let</span> <span class="prop">bg</span> = <span class="type">Color</span>.<span class="string">black</span>
+  <span class="keyword">static let</span> <span class="prop">text</span> = <span class="type">Color</span>(<span class="string">.systemGray6</span>)
+  <span class="keyword">static let</span> <span class="prop">accent</span> = <span class="type">Color</span>(<span class="string">#ff3c00</span>)
+
+  <span class="comment">// Typography</span>
+  <span class="keyword">static let</span> <span class="prop">mono</span> = <span class="type">Font</span>
+    .system(.<span class="string">body</span>, design: .<span class="string">monospaced</span>)
+
+  <span class="comment">// Spacing</span>
+  <span class="keyword">static let</span> <span class="prop">grid</span>: <span class="type">CGFloat</span> = <span class="string">8</span>
+}</div>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 16px;">
+        <div>
+          <div style="font-size: 11px; color: var(--gray); text-transform: uppercase; letter-spacing: 2px; margin-bottom: 8px;">Color Palette</div>
+          <div style="display: flex; gap: 8px;">
+            <div style="width:48px;height:48px;background:#000;border:1px solid var(--dim);"></div>
+            <div style="width:48px;height:48px;background:#111;border:1px solid var(--dim);"></div>
+            <div style="width:48px;height:48px;background:#888;"></div>
+            <div style="width:48px;height:48px;background:var(--accent);"></div>
+          </div>
+        </div>
+        <div>
+          <div style="font-size: 11px; color: var(--gray); text-transform: uppercase; letter-spacing: 2px; margin-bottom: 8px;">Typography</div>
+          <div style="font-size: 28px; font-weight: 800; letter-spacing: -1px;">SF Mono</div>
+          <div style="font-size: 14px; color: var(--gray);">Industrial. Functional. Readable.</div>
+        </div>
+        <div>
+          <div style="font-size: 11px; color: var(--gray); text-transform: uppercase; letter-spacing: 2px; margin-bottom: 8px;">Components</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <div style="padding:8px 16px;background:var(--accent);color:#000;font-size:12px;font-weight:700;">BUTTON</div>
+            <div style="padding:8px 16px;border:1px solid var(--dim);font-size:12px;color:var(--gray);">TextField</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p style="max-width: 600px; text-align: center;"><strong style="color: var(--white)">Every</strong> view inherits from the theme. Custom <strong style="color:var(--white)">ButtonStyle</strong> and <strong style="color:var(--white)">TextFieldStyle</strong> enforce consistency at the component level.</p>
+  </div>
+</div>
+
+<!-- SLIDE 6: Layer 5 - Reports -->
+<div class="slide" data-duration="55">
+  <div class="reveal-children" style="width:100%; display:flex; flex-direction:column; align-items:center; gap: 24px;">
+    <div style="text-align:center;">
+      <span class="tag" style="border-color: var(--layer5); color: var(--layer5);">Layer 5</span>
+      <h2 style="color: var(--layer5); margin-top: 8px;">Reports</h2>
+      <p class="subtitle">Swift Charts + @Query &mdash; visualize progress over time</p>
+    </div>
+    <div class="stat-row">
+      <div class="stat">
+        <div class="num" style="color: var(--layer5);" id="stat-weekly">4</div>
+        <div class="label">Weekly</div>
+      </div>
+      <div class="stat">
+        <div class="num" style="color: var(--accent);" id="stat-monthly">16</div>
+        <div class="label">Monthly</div>
+      </div>
+      <div class="stat">
+        <div class="num" style="color: var(--layer3);" id="stat-yearly">192</div>
+        <div class="label">Yearly</div>
+      </div>
+      <div class="stat">
+        <div class="num" style="color: var(--accent2);">&infin;</div>
+        <div class="label">All-Time</div>
+      </div>
+    </div>
+    <div class="chart-container" id="chart">
+      <div style="position:absolute; top:8px; left:12px; font-size:11px; color:var(--gray);">BENCH PRESS &mdash; WEEKLY VOLUME (lbs)</div>
+    </div>
+    <p style="max-width: 600px; text-align: center;"><strong style="color:var(--white)">@Query</strong> with date predicates fetches from Layer 1. <strong style="color:var(--white)">Swift Charts</strong> renders the data. Or: raw number tables in true brutalist style via Grid.</p>
+  </div>
+</div>
+
+<!-- SLIDE 7: Layer 6 - AI -->
+<div class="slide" data-duration="55">
+  <div class="reveal-children" style="width:100%; display:flex; flex-direction:column; align-items:center; gap: 24px;">
+    <div style="text-align:center;">
+      <span class="tag" style="border-color: var(--layer6); color: var(--layer6);">Layer 6 &mdash; Phase 2</span>
+      <h2 style="color: var(--layer6); margin-top: 8px;">AI Engine</h2>
+      <p class="subtitle">Smart goals, motivation, and future projection</p>
+    </div>
+    <div style="display:flex; gap: 32px; align-items: center; flex-wrap: wrap; justify-content: center;">
+      <div class="brain-container">
+        <div class="brain-ring" style="width:180px;height:180px;top:10px;left:10px;animation-duration:8s;"></div>
+        <div class="brain-ring" style="width:140px;height:140px;top:30px;left:30px;animation-duration:6s;animation-direction:reverse;"></div>
+        <div class="brain-ring" style="width:100px;height:100px;top:50px;left:50px;animation-duration:4s;"></div>
+        <div class="brain-ring" style="width:60px;height:60px;top:70px;left:70px;animation-duration:3s;animation-direction:reverse;"></div>
+        <div style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);font-size:28px;color:var(--layer6);font-weight:800;">AI</div>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 16px; max-width: 400px;">
+        <div style="border-left: 3px solid var(--layer6); padding-left: 16px;">
+          <div style="font-weight: 700; color: var(--white); font-size: 15px;">Auto-Fill Goals</div>
+          <p style="font-size: 13px;">Analyzes past sets + progression trends to suggest targets for next session</p>
+        </div>
+        <div style="border-left: 3px solid var(--layer4); padding-left: 16px;">
+          <div style="font-weight: 700; color: var(--white); font-size: 15px;">Motivation Page</div>
+          <p style="font-size: 13px;">AI-generated motivational content personalized to your journey</p>
+        </div>
+        <div style="border-left: 3px solid var(--accent2); padding-left: 16px;">
+          <div style="font-weight: 700; color: var(--white); font-size: 15px;">Future Projection</div>
+          <p style="font-size: 13px;">Upload a photo &rarr; see what you could look like based on training goals</p>
+        </div>
+      </div>
+    </div>
+    <div style="display:flex; gap:16px; flex-wrap:wrap; justify-content:center;">
+      <span class="tag" style="border-color: var(--layer6); color: var(--layer6);">Option A: Apple Foundation Models (local, free, private)</span>
+      <span class="tag" style="border-color: var(--accent); color: var(--accent);">Option B: Claude API (smarter)</span>
+    </div>
+  </div>
+</div>
+
+<!-- SLIDE 8: How Layers Connect -->
+<div class="slide" data-duration="70">
+  <div class="reveal-children" style="width:100%; display:flex; flex-direction:column; align-items:center; gap: 28px;">
+    <div style="text-align:center;">
+      <h2 class="accent-border" style="display:inline-block;">How Layers Connect</h2>
+      <p class="subtitle">Data flows up. User actions flow down.</p>
+    </div>
+    <div class="interaction-grid">
+      <div class="ig-box" style="border-color: var(--layer1);">
+        <h4 style="color: var(--layer1);">SwiftData</h4>
+        <p>@Model persists<br>Workout, Exercise,<br>SetEntry, Goal</p>
+      </div>
+      <div class="ig-arrow">&harr;</div>
+      <div class="ig-box" style="border-color: var(--layer2);">
+        <h4 style="color: var(--layer2);">Spreadsheet</h4>
+        <p>@Bindable writes<br>directly to models.<br>@Query reads them.</p>
+      </div>
+      <div class="ig-arrow">&harr;</div>
+      <div class="ig-box" style="border-color: var(--layer3);">
+        <h4 style="color: var(--layer3);">Navigation</h4>
+        <p>NavigationStack<br>passes model objects<br>between screens</p>
+      </div>
+    </div>
+    <div style="font-size: 28px; color: var(--dim);">&darr;&darr;&darr;</div>
+    <div class="interaction-grid" style="grid-template-columns: 1fr auto 1fr auto 1fr;">
+      <div class="ig-box" style="border-color: var(--layer4);">
+        <h4 style="color: var(--layer4);">Theme</h4>
+        <p>Wraps every view<br>with consistent<br>styles + colors</p>
+      </div>
+      <div class="ig-arrow">&harr;</div>
+      <div class="ig-box" style="border-color: var(--layer5);">
+        <h4 style="color: var(--layer5);">Reports</h4>
+        <p>@Query aggregates<br>data from Layer 1<br>by date ranges</p>
+      </div>
+      <div class="ig-arrow">&harr;</div>
+      <div class="ig-box" style="border-color: var(--layer6);">
+        <h4 style="color: var(--layer6);">AI</h4>
+        <p>Reads history from<br>Layer 1, writes<br>goals back to it</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- SLIDE 9: User Journey Flow -->
+<div class="slide" data-duration="60">
+  <div class="reveal-children" style="width:100%; display:flex; flex-direction:column; align-items:center; gap: 24px;">
+    <div style="text-align:center;">
+      <h2>A Single Workout</h2>
+      <p class="subtitle">End-to-end data flow through all layers</p>
+    </div>
+    <div class="flow-container" id="flow">
+      <div class="flow-node" style="border-color: var(--layer3); animation-delay: 0s;">
+        <div style="font-size:10px; color:var(--gray);">L3</div>
+        User taps<br>+ New Workout
+      </div>
+      <div class="flow-arrow" style="animation-delay: 0.3s;">&rarr;</div>
+      <div class="flow-node" style="border-color: var(--layer1); animation-delay: 0.5s;">
+        <div style="font-size:10px; color:var(--gray);">L1</div>
+        SwiftData creates<br>Workout object
+      </div>
+      <div class="flow-arrow" style="animation-delay: 0.8s;">&rarr;</div>
+      <div class="flow-node" style="border-color: var(--layer3); animation-delay: 1.0s;">
+        <div style="font-size:10px; color:var(--gray);">L3</div>
+        Nav pushes to<br>Active Session
+      </div>
+      <div class="flow-arrow" style="animation-delay: 1.3s;">&rarr;</div>
+      <div class="flow-node" style="border-color: var(--layer2); animation-delay: 1.5s;">
+        <div style="font-size:10px; color:var(--gray);">L2</div>
+        Spreadsheet grid<br>renders SetEntries
+      </div>
+      <div class="flow-arrow" style="animation-delay: 1.8s;">&rarr;</div>
+      <div class="flow-node" style="border-color: var(--layer4); animation-delay: 2.0s;">
+        <div style="font-size:10px; color:var(--gray);">L4</div>
+        Theme styles<br>every component
+      </div>
+      <div class="flow-arrow" style="animation-delay: 2.3s;">&rarr;</div>
+      <div class="flow-node" style="border-color: var(--layer1); animation-delay: 2.5s;">
+        <div style="font-size:10px; color:var(--gray);">L1</div>
+        Edits save<br>via @Bindable
+      </div>
+      <div class="flow-arrow" style="animation-delay: 2.8s;">&rarr;</div>
+      <div class="flow-node" style="border-color: var(--layer5); animation-delay: 3.0s;">
+        <div style="font-size:10px; color:var(--gray);">L5</div>
+        Reports update<br>automatically
+      </div>
+    </div>
+    <p style="max-width: 600px; text-align: center; margin-top: 8px;">SwiftData is the <strong style="color:var(--white)">single source of truth</strong>. Every layer reads from and writes to the same @Model objects. No manual syncing. No separate state management.</p>
+  </div>
+</div>
+
+<!-- SLIDE 10: Phase 1 vs Phase 2 -->
+<div class="slide" data-duration="50">
+  <div class="reveal-children" style="width:100%; display:flex; flex-direction:column; align-items:center; gap: 24px;">
+    <div style="text-align:center;">
+      <h2>Phase 1 <span style="color:var(--dim)">vs</span> Phase 2</h2>
+      <p class="subtitle">Ship fast, then get smart</p>
+    </div>
+    <div class="two-col" style="max-width: 800px;">
+      <div>
+        <div style="border: 2px solid var(--accent2); padding: 24px;">
+          <h3 style="color: var(--accent2); margin-bottom: 16px;">Phase 1 &mdash; Ship It</h3>
+          <ul style="list-style:none;">
+            <li style="padding: 6px 0; border-bottom: 1px solid var(--dim);"><span style="color:var(--accent2);">&check;</span> &nbsp;Layer 1: SwiftData models</li>
+            <li style="padding: 6px 0; border-bottom: 1px solid var(--dim);"><span style="color:var(--accent2);">&check;</span> &nbsp;Layer 2: Spreadsheet input</li>
+            <li style="padding: 6px 0; border-bottom: 1px solid var(--dim);"><span style="color:var(--accent2);">&check;</span> &nbsp;Layer 3: Navigation flow</li>
+            <li style="padding: 6px 0; border-bottom: 1px solid var(--dim);"><span style="color:var(--accent2);">&check;</span> &nbsp;Layer 4: Brutalist theme</li>
+            <li style="padding: 6px 0; border-bottom: 1px solid var(--dim);"><span style="color:var(--accent2);">&check;</span> &nbsp;Layer 5: Basic reports</li>
+            <li style="padding: 6px 0;"><span style="color:var(--accent2);">&check;</span> &nbsp;Manual goals input</li>
+          </ul>
+        </div>
+      </div>
+      <div>
+        <div style="border: 2px solid var(--layer6); padding: 24px;">
+          <h3 style="color: var(--layer6); margin-bottom: 16px;">Phase 2 &mdash; AI</h3>
+          <ul style="list-style:none;">
+            <li style="padding: 6px 0; border-bottom: 1px solid var(--dim);"><span style="color:var(--layer6);">+</span> &nbsp;AI auto-fill goals</li>
+            <li style="padding: 6px 0; border-bottom: 1px solid var(--dim);"><span style="color:var(--layer6);">+</span> &nbsp;Motivation page</li>
+            <li style="padding: 6px 0; border-bottom: 1px solid var(--dim);"><span style="color:var(--layer6);">+</span> &nbsp;Future photo projection</li>
+            <li style="padding: 6px 0; border-bottom: 1px solid var(--dim);"><span style="color:var(--layer6);">+</span> &nbsp;CloudKit sync</li>
+            <li style="padding: 6px 0; border-bottom: 1px solid var(--dim);"><span style="color:var(--layer6);">+</span> &nbsp;Custom exercise loads</li>
+            <li style="padding: 6px 0;"><span style="color:var(--layer6);">+</span> &nbsp;Open source release</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+    <p style="text-align: center; color: var(--gray); font-size: 14px;">Phase 2 only adds <strong style="color:var(--white)">Layer 6</strong>. Layers 1-5 don't change &mdash; the architecture is ready for AI from day one.</p>
+  </div>
+</div>
+
+<!-- SLIDE 11: Key Architectural Decisions -->
+<div class="slide" data-duration="50">
+  <div class="reveal-children" style="width:100%; display:flex; flex-direction:column; align-items:center; gap: 20px;">
+    <div style="text-align:center;">
+      <h2>Key Decisions</h2>
+      <p class="subtitle">Why this architecture works</p>
+    </div>
+    <div class="layer-card" style="max-width: 700px;">
+      <div style="position:absolute;top:0;left:0;width:4px;height:100%;background:var(--accent);"></div>
+      <h3 style="color: var(--accent);">No Backend</h3>
+      <p>SwiftData stores everything on-device. Zero latency, works offline, total privacy. CloudKit can be plugged in later with minimal changes.</p>
+    </div>
+    <div class="layer-card" style="max-width: 700px;">
+      <div style="position:absolute;top:0;left:0;width:4px;height:100%;background:var(--accent2);"></div>
+      <h3 style="color: var(--accent2);">@Bindable All The Way</h3>
+      <p>No ViewModel layer. The SwiftData @Model objects ARE the view models. @Bindable creates two-way bindings directly to persistent properties. Less code, fewer bugs.</p>
+    </div>
+    <div class="layer-card" style="max-width: 700px;">
+      <div style="position:absolute;top:0;left:0;width:4px;height:100%;background:var(--layer3);"></div>
+      <h3 style="color: var(--layer3);">Tab-less Navigation</h3>
+      <p>One NavigationStack, zero tabs. The brutalist philosophy applied to UX &mdash; remove every element that isn't essential. The user is either logging or reviewing.</p>
+    </div>
+    <div class="layer-card" style="max-width: 700px;">
+      <div style="position:absolute;top:0;left:0;width:4px;height:100%;background:var(--layer6);"></div>
+      <h3 style="color: var(--layer6);">AI as a Plugin</h3>
+      <p>Layer 6 reads from and writes to Layer 1, same as everything else. Swap Apple on-device models for Claude API with zero view changes.</p>
+    </div>
+  </div>
+</div>
+
+<!-- SLIDE 12: Closing -->
+<div class="slide" data-duration="45">
+  <div class="reveal-children" style="text-align: center;">
+    <div style="margin-bottom: 24px;">
+      <span class="tag" style="border-color: var(--layer1); color: var(--layer1);">SwiftData</span>
+      <span class="tag" style="border-color: var(--layer2); color: var(--layer2);">LazyVGrid</span>
+      <span class="tag" style="border-color: var(--layer3); color: var(--layer3);">NavigationStack</span>
+      <span class="tag" style="border-color: var(--layer4); color: var(--layer4);">Theme</span>
+      <span class="tag" style="border-color: var(--layer5); color: var(--layer5);">Charts</span>
+      <span class="tag" style="border-color: var(--layer6); color: var(--layer6);">AI</span>
+    </div>
+    <h1 style="font-size: 56px;">6 LAYERS.<br><span style="color: var(--accent);">ONE APP.</span><br><span style="color: var(--accent2);">ZERO BLOAT.</span></h1>
+    <p class="subtitle" style="margin-top: 24px; max-width: 500px; margin-left: auto; margin-right: auto;">
+      Every layer has one job. Data flows through SwiftData. Views bind directly to models. The theme wraps everything. And AI plugs in when you're ready.
+    </p>
+    <div style="margin-top: 48px; font-size: 14px; color: var(--dim);">
+      &larr; &rarr; to revisit any slide
+    </div>
+  </div>
+</div>
+
+<script>
+// Slide management
+const slides = document.querySelectorAll('.slide');
+let current = 0;
+const total = slides.length;
+
+// Timer
+let totalSeconds = 600; // 10 minutes
+const timerEl = document.getElementById('timer');
+const progressBar = document.getElementById('progress-bar');
+const counterEl = document.getElementById('slide-counter');
+const navHint = document.getElementById('nav-hint');
+
+function updateTimer() {
+  const m = Math.floor(totalSeconds / 60);
+  const s = totalSeconds % 60;
+  timerEl.textContent = `${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
+  if (totalSeconds <= 60) timerEl.style.color = '#ff3c00';
+  if (totalSeconds > 0) totalSeconds--;
+}
+setInterval(updateTimer, 1000);
+
+// Hide nav hint after 5 seconds
+setTimeout(() => { navHint.style.opacity = '0'; }, 5000);
+
+function goTo(n) {
+  if (n < 0 || n >= total) return;
+  slides[current].classList.remove('active');
+  current = n;
+  slides[current].classList.add('active');
+  progressBar.style.width = ((current + 1) / total * 100) + '%';
+  counterEl.textContent = `${String(current + 1).padStart(2, '0')} / ${total}`;
+
+  // Trigger chart animation on slide 6
+  if (current === 6) animateChart();
+}
+
+// Keyboard nav
+document.addEventListener('keydown', e => {
+  if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'Enter') {
+    e.preventDefault();
+    goTo(current + 1);
+  } else if (e.key === 'ArrowLeft' || e.key === 'Backspace') {
+    e.preventDefault();
+    goTo(current - 1);
+  }
+});
+
+// Touch/click nav
+let touchStartX = 0;
+document.addEventListener('touchstart', e => { touchStartX = e.touches[0].clientX; });
+document.addEventListener('touchend', e => {
+  const dx = e.changedTouches[0].clientX - touchStartX;
+  if (Math.abs(dx) > 50) {
+    dx < 0 ? goTo(current + 1) : goTo(current - 1);
+  }
+});
+
+// Click on left/right halves
+document.addEventListener('click', e => {
+  if (e.target.closest('.arch-layer, .flow-node, a, button, input')) return;
+  if (e.clientX > window.innerWidth / 2) goTo(current + 1);
+  else goTo(current - 1);
+});
+
+// Background canvas animation
+const canvas = document.getElementById('bg-canvas');
+const ctx = canvas.getContext('2d');
+canvas.width = window.innerWidth;
+canvas.height = window.innerHeight;
+window.addEventListener('resize', () => {
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight;
+});
+
+const nodes = [];
+for (let i = 0; i < 50; i++) {
+  nodes.push({
+    x: Math.random() * canvas.width,
+    y: Math.random() * canvas.height,
+    vx: (Math.random() - 0.5) * 0.5,
+    vy: (Math.random() - 0.5) * 0.5,
+    r: Math.random() * 2 + 1
+  });
+}
+
+function drawNetwork() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  for (let i = 0; i < nodes.length; i++) {
+    const n = nodes[i];
+    n.x += n.vx; n.y += n.vy;
+    if (n.x < 0 || n.x > canvas.width) n.vx *= -1;
+    if (n.y < 0 || n.y > canvas.height) n.vy *= -1;
+
+    ctx.beginPath();
+    ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2);
+    ctx.fillStyle = '#ff3c00';
+    ctx.fill();
+
+    for (let j = i + 1; j < nodes.length; j++) {
+      const m = nodes[j];
+      const d = Math.hypot(n.x - m.x, n.y - m.y);
+      if (d < 150) {
+        ctx.beginPath();
+        ctx.moveTo(n.x, n.y);
+        ctx.lineTo(m.x, m.y);
+        ctx.strokeStyle = `rgba(255, 60, 0, ${1 - d / 150})`;
+        ctx.lineWidth = 0.5;
+        ctx.stroke();
+      }
+    }
+  }
+  requestAnimationFrame(drawNetwork);
+}
+drawNetwork();
+
+// Particles for title slide
+const particleContainer = document.getElementById('particles');
+for (let i = 0; i < 30; i++) {
+  const p = document.createElement('div');
+  p.className = 'particle';
+  p.style.left = Math.random() * 100 + '%';
+  p.style.animationDuration = (Math.random() * 5 + 4) + 's';
+  p.style.animationDelay = (Math.random() * 5) + 's';
+  p.style.width = p.style.height = (Math.random() * 3 + 1) + 'px';
+  particleContainer.appendChild(p);
+}
+
+// Chart animation
+function animateChart() {
+  const chart = document.getElementById('chart');
+  // Remove old bars
+  chart.querySelectorAll('.chart-bar, .chart-label').forEach(el => el.remove());
+
+  const data = [820, 950, 1100, 980, 1250, 1400, 1380, 1500];
+  const labels = ['W1', 'W2', 'W3', 'W4', 'W5', 'W6', 'W7', 'W8'];
+  const max = Math.max(...data);
+  const chartH = 170;
+
+  data.forEach((v, i) => {
+    const bar = document.createElement('div');
+    bar.className = 'chart-bar';
+    bar.style.left = (50 + i * 72) + 'px';
+    bar.style.height = '0px';
+    chart.appendChild(bar);
+
+    const label = document.createElement('div');
+    label.className = 'chart-label';
+    label.textContent = labels[i];
+    label.style.left = (50 + i * 72) + 'px';
+    chart.appendChild(label);
+
+    setTimeout(() => {
+      bar.style.height = (v / max * chartH) + 'px';
+    }, 100 + i * 100);
+  });
+}
+
+// Init
+goTo(0);
+</script>
+</body>
+</html>

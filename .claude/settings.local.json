@@ -1,0 +1,25 @@
+{
+  "permissions": {
+    "allow": [
+      "Skill(update-config)",
+      "Read",
+      "Bash(cat:*)",
+      "Bash(ls:*)",
+      "Bash(head:*)",
+      "Bash(tail:*)",
+      "Bash(find:*)",
+      "Bash(pwd:*)",
+      "Bash(wc:*)",
+      "Glob",
+      "Grep",
+      "Bash(python3 /Users/mm/.claude/skills/speak/scripts/speak.py)",
+      "Bash(swift test:*)",
+      "Bash(swift --version)",
+      "Bash(xcode-select -p)",
+      "Read(//Applications/**)",
+      "Bash(xcrun --find swift)",
+      "Bash(grep -E \"\\\\.\\(md|txt\\)$\")",
+      "Bash(gh repo:*)"
+    ]
+  }
+}
